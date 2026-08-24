@@ -8,9 +8,9 @@
 
 ## Status
 
-Feature work is **complete and verified but UNCOMMITTED**. Nothing has been pushed since the
-initial release. The working tree adds orthogonal connectors to the builder plus a new
-SVG → `.graffle` converter, and scrubs client identifiers out of a public repo.
+**Shipped.** PR #1 (features) and PR #2 (review fixes) are both merged into `main` and pushed.
+The working tree is clean and 20 tests pass. One maintainer decision remains open — see
+[Open / not done](#open--not-done).
 
 ## Done
 
@@ -59,23 +59,35 @@ All three `examples/*.py` run clean. The CLI was smoke-tested end-to-end: the ge
 plist has layers front-first (`title` at index 0, background last), and the sidecar connector comes
 back connected + orthogonal (`Tail`/`Head` IDs set, `LineType: 2`, `hopType: 1`, side magnet Info).
 
+**5. Full code + security review (PR #2, `e284a27`)**
+- **Privacy:** the regression guard added in PR #1 was itself a leak — it blacklisted real
+  organisation and person names as string literals, republishing what PR #1 had just removed.
+  Rewritten as a positive assertion (metadata is the neutral default or exactly what the caller
+  passed); it now names nobody.
+- **Security:** the converter parsed untrusted SVGs with `ET.parse`. Verified on Python 3.12 —
+  XXE/external entities are *already* blocked by expat (no file disclosure or SSRF), but internal
+  entity expansion is not: 343 bytes → 100,000 chars at 4 nesting levels, ×10 per further level.
+  `safe_parse()` now refuses entity declarations in the prolog. A plain `<!DOCTYPE svg PUBLIC …>`
+  with no entities still parses, so legacy Illustrator/Inkscape exports keep working.
+- **Robustness:** sidecar read leaked a file handle and used the platform locale; malformed input
+  raised raw `KeyError`/`ValueError`. Now an explicit-encoding context manager plus validation
+  with actionable messages.
+- Input-trust model documented in a README **Security** section.
+
 ## NEXT ACTION
 
-**Review the working tree, then commit and push.** Suggested split:
-
-1. `fix: remove client identifiers from public repo` — `docs/FORMAT.md`,
-   `examples/network_architecture.py`, README provenance note.
-2. `feat: orthogonal connectors, line-hops, edge pinning, z_order control` — `graffle_builder.py`
-   + its tests.
-3. `feat: SVG -> multi-canvas .graffle converter` — `svg_to_graffle.py` + its tests.
-4. `docs: SKILL.md conventions, API + README updates`.
-
-Note the leak in `docs/FORMAT.md` was **public since 2026-04-05** — the commit removes it going
-forward, but it stays in git history. Decide whether history rewriting is warranted.
+**Nothing is pending.** Both PRs are merged; `main` is clean and verified. Pick up the roadmap
+items below, or resolve the open history question.
 
 ## Open / not done
 
+- **Git history still contains the client identifiers** — commit `b36a1b1`, public since
+  2026-04-05. Every commit is also authored from a personal Gmail address. Removing either means
+  rewriting published history and force-pushing, which breaks existing clones. Deliberately left
+  alone; this is a maintainer call. Setting a GitHub `@users.noreply.github.com` address would at
+  least stop the email appearing in *future* commits.
 - `src/__init__.py` does not export anything from `svg_to_graffle` — CLI-only by design so far.
 - `pytest` is not installed locally; tests run via their `__main__` blocks.
-- No CI — `.github/` is empty.
+- No CI — `.github/` is empty. Wiring the two test files into a workflow would catch regressions
+  in the privacy and security guards automatically.
 - Roadmap remainder: embedded icons, circle/oval shapes, gradient fills, auto-layout, `.gstencil`.
