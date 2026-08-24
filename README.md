@@ -8,8 +8,10 @@ Built as a [Claude Skill](https://docs.anthropic.com/) and also usable as a stan
 
 - Generates `.graffle` files that open natively in OmniGraffle 7+ (macOS & iOS)
 - Supports: rectangles, text labels, colored fills, named layers, line connections, arrows, groups, rotation
+- **Orthogonal (right-angle) connectors** with line-hops and edge pinning — the routing real network diagrams need
+- **SVG → multi-canvas converter**: turn layered SVGs into one `.graffle` with togglable layers, every object still editable
 - Zero dependencies beyond Python 3.8+ standard library (PIL optional for preview images)
-- Two APIs: low-level builder for full control, high-level helper for quick network diagrams
+- Three APIs: low-level builder for full control, high-level helper for quick network diagrams, CLI converter for SVG input
 
 ## Quick Start
 
@@ -25,11 +27,16 @@ server = b.add_shape(100, 100, 120, 40, text="Web Server",
 db = b.add_shape(100, 250, 120, 40, text="Database",
                  fill_color="green", name="db-1")
 
-b.add_line(from_id=server, to_id=db, color="blue",
-           width=2.0, head_arrow="FilledArrow")
+b.add_line(from_id=server, to_id=db, color="blue", width=2.0,
+           head_arrow="FilledArrow", orthogonal=True, hop="round",
+           from_side="bottom", to_side="top")
 
 b.save("my_diagram.graffle")
 ```
+
+> **Z-order gotcha:** OmniGraffle paints **front-first** — layer `0` renders on *top*, the reverse
+> of SVG. Put backgrounds and frames in the **last** layer, or build back-to-front and call
+> `b.save(path, z_order="back_first")`.
 
 ### As a Claude Skill
 
@@ -57,6 +64,21 @@ builder = create_network_diagram(
 )
 builder.save("datacenter.graffle")
 ```
+
+### SVG → Multi-Canvas `.graffle`
+
+For large layered diagrams, author one SVG per canvas and convert. SVG layer groups become
+togglable OmniGraffle layers; every `rect`/`line`/`text` stays a native editable object.
+
+```bash
+python3 src/svg_to_graffle.py rack.svg network.svg \
+    --titles "1. Rack Elevation,2. Network Connectivity" \
+    --output diagram.graffle
+```
+
+Mark connectable boxes with `id="cbox:NAME"` and describe connectors in a
+`<basename>.connections.json` sidecar — they become connected, orthogonal, hopping lines. Full
+details in [docs/API.md](docs/API.md#svg_to_graffle--svg--multi-canvas-graffle).
 
 ## API Reference
 
@@ -96,6 +118,7 @@ omnigraffle-generator/
 ├── SKILL.md                 # Claude Skill definition
 ├── src/
 │   ├── graffle_builder.py   # Core builder module
+│   ├── svg_to_graffle.py    # SVG -> multi-canvas .graffle converter (CLI)
 │   └── rtf_helper.py        # RTF text generation
 ├── examples/
 │   ├── basic_diagram.py
@@ -107,7 +130,17 @@ omnigraffle-generator/
 ├── assets/
 │   └── icons/               # (future) embedded icon library
 └── tests/
-    └── test_builder.py
+    ├── test_builder.py
+    └── test_svg_to_graffle.py
+```
+
+## Tests
+
+```bash
+python3 tests/test_builder.py
+python3 tests/test_svg_to_graffle.py
+# or, with pytest installed:
+python3 -m pytest tests/ -v
 ```
 
 ## Roadmap
@@ -118,6 +151,8 @@ omnigraffle-generator/
 - [x] Connected lines with arrows
 - [x] Groups
 - [x] Rotation
+- [x] Orthogonal connectors, line-hops, edge pinning
+- [x] SVG → multi-canvas converter with layer preservation
 - [ ] Embedded PNG/SVG icons (server, switch, router, rack)
 - [ ] Circle/oval shapes
 - [ ] Gradient fills
@@ -126,7 +161,7 @@ omnigraffle-generator/
 
 ## How It Was Built
 
-This library was built by reverse-engineering the OmniGraffle 7 `.graffle` file format from real-world network architecture diagrams. The format analysis and initial code generation were done collaboratively with [Claude](https://claude.ai) (Anthropic).
+This library was built by reverse-engineering the OmniGraffle 7 `.graffle` file format from real-world network architecture diagrams. The source diagrams are not redistributed; the findings in [docs/FORMAT.md](docs/FORMAT.md) are reproducible against any comparable `.graffle` document. The format analysis and initial code generation were done collaboratively with [Claude](https://claude.ai) (Anthropic).
 
 See [docs/FORMAT.md](docs/FORMAT.md) for the complete format specification.
 
