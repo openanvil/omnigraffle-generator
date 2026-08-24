@@ -165,6 +165,29 @@ This library was built by reverse-engineering the OmniGraffle 7 `.graffle` file 
 
 See [docs/FORMAT.md](docs/FORMAT.md) for the complete format specification.
 
+## Security
+
+This library only reads and writes local files. It makes **no network calls**, runs no
+subprocesses, and uses no `eval`/`exec`/`pickle` — output is assembled with `plistlib` and
+`zipfile` from the standard library.
+
+Notes on handling input SVGs, which are the only untrusted data the tools consume:
+
+- **XML entity declarations are rejected.** Custom entities are the vehicle for
+  entity-expansion ("billion laughs") attacks, where a file of a few hundred bytes expands to
+  gigabytes and exhausts memory. Diagram SVGs never need them. A plain
+  `<!DOCTYPE svg PUBLIC …>` with no entity declarations is still accepted for compatibility with
+  older Illustrator/Inkscape exports; the external DTD it references is never fetched.
+- **External entities are not resolved** by Python's expat binding, so an input SVG cannot read
+  local files or reach the network.
+- The converter **refuses to overwrite an existing output file** — bump the version or rotate first.
+
+No identifying data is embedded in generated documents. `Creator` and `DocumentVersionLabel`
+default to neutral values and are set with `--creator` / `--doc-label`; a test asserts they are
+caller-supplied rather than hard-coded.
+
+If you find a security issue, please open an issue.
+
 ## Contributing
 
 Contributions welcome! If you have `.graffle` files with features not yet supported (circles, images, gradients), opening an issue with the file attached helps us expand coverage.
