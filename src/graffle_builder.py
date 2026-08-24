@@ -42,6 +42,10 @@ STANDARD_MAGNETS_16 = [
     "{-1.1433239009500586, -0.68599434057003528}",
 ]
 
+# Approx edge-centre magnet index (1-based, into STANDARD_MAGNETS_16) per side,
+# used as the connection "Info" so a line pins to a specific edge of a shape.
+SIDE_INFO16 = {"top": 2, "right": 6, "bottom": 10, "left": 14}
+
 # Predefined color palette for common diagram use cases
 COLORS = {
     "blue":       (0.279, 0.635, 0.945),
@@ -105,6 +109,11 @@ class GraffleBuilder:
     def add_layer(self, name, locked=False, visible=True, printable=True):
         """
         Add a named layer.
+
+        Z-ORDER: layer index 0 renders in FRONT, the last layer at the BACK
+        (OmniGraffle is front-first). Add layers FRONT-to-BACK — title/labels
+        first, backgrounds/zone-tints/frames LAST — or build naturally and call
+        save(z_order="back_first"). See build_plist() for details.
 
         Args:
             name: Layer name
@@ -269,12 +278,14 @@ class GraffleBuilder:
                  from_point=None, to_point=None,
                  color=None, width=1.0, layer=0,
                  head_arrow=None, tail_arrow=None,
-                 arrow_scale=0.5, name=None, dashed=False):
+                 arrow_scale=0.5, name=None, dashed=False,
+                 orthogonal=False, hop=None,
+                 from_side=None, to_side=None):
         """
         Add a line/connection.
 
         Args:
-            from_id: Source shape ID (for connected lines)
+            from_id: Source shape ID (for connected lines — line snaps to its magnets)
             to_id: Target shape ID (for connected lines)
             from_point: (x, y) tuple for unconnected start
             to_point: (x, y) tuple for unconnected end
@@ -286,6 +297,12 @@ class GraffleBuilder:
             arrow_scale: Arrow size scale
             name: Optional line name
             dashed: Whether the line is dashed
+            orthogonal: Route as a right-angle (orthogonal) connector instead of
+                a straight line. Use for professional network/flow diagrams.
+            hop: Line-hop style where connectors cross other connectors:
+                None (off), "round" (arc), or "square".
+            from_side/to_side: Optional "top"/"bottom"/"left"/"right" — pins the
+                connection to that edge magnet of the from/to shape.
 
         Returns:
             int: Line ID
@@ -295,16 +312,16 @@ class GraffleBuilder:
         if isinstance(color, str):
             color = COLORS.get(color, COLORS["darkgray"])
 
-        # Determine points
+        # Determine points (use a specific edge if a side was given)
         if from_id and from_id in self._shape_lookup:
-            p1 = self._get_shape_center(from_id)
+            p1 = self._get_shape_side(from_id, from_side)
         elif from_point:
             p1 = from_point
         else:
             p1 = (0, 0)
 
         if to_id and to_id in self._shape_lookup:
-            p2 = self._get_shape_center(to_id)
+            p2 = self._get_shape_side(to_id, to_side)
         elif to_point:
             p2 = to_point
         else:
@@ -341,18 +358,25 @@ class GraffleBuilder:
             stroke["TailScale"] = arrow_scale
         if dashed:
             stroke["Pattern"] = 1
+        if orthogonal:
+            stroke["LineType"] = 2   # 2 = orthogonal (right-angle) routing
 
         line["Style"] = {
             "fill": {"Draws": "NO"},
             "shadow": {"Draws": "NO"},
             "stroke": stroke,
         }
+        if orthogonal:
+            line["OrthogonalBarAutomatic"] = True
+            line["OrthogonalBarPosition"] = -1.0
+        if hop:
+            line["hopType"] = {"round": 1, "square": 2}.get(hop, 1)
 
-        # Connections
+        # Connections (snap ends to shape magnets; pin to an edge if given)
         if from_id and from_id in self._shape_lookup:
-            line["Tail"] = {"ID": from_id, "Info": -1}
+            line["Tail"] = {"ID": from_id, "Info": SIDE_INFO16.get(from_side, -1)}
         if to_id and to_id in self._shape_lookup:
-            line["Head"] = {"ID": to_id, "Info": 4}
+            line["Head"] = {"ID": to_id, "Info": SIDE_INFO16.get(to_side, 4)}
 
         # Font info for potential labels
         line["FontInfo"] = {
@@ -478,6 +502,18 @@ class GraffleBuilder:
         x, y, w, h = [float(n.strip()) for n in nums]
         return (x + w / 2, y + h / 2)
 
+    def _get_shape_side(self, shape_id, side=None):
+        """Edge-midpoint of a shape ('top'/'bottom'/'left'/'right'), else center."""
+        shape = self._shape_lookup.get(shape_id)
+        if not shape:
+            return (0, 0)
+        nums = shape["Bounds"].replace("{", "").replace("}", "").split(",")
+        x, y, w, h = [float(n.strip()) for n in nums]
+        return {
+            "top": (x + w / 2, y), "bottom": (x + w / 2, y + h),
+            "left": (x, y + h / 2), "right": (x + w, y + h / 2),
+        }.get(side, (x + w / 2, y + h / 2))
+
     def _make_background(self):
         """Create the canvas background graphic."""
         # Calculate bounds from all graphics
@@ -520,19 +556,48 @@ class GraffleBuilder:
 
     # ─── DOCUMENT ASSEMBLY ───────────────────────────────────
 
-    def build_plist(self):
+    def build_plist(self, z_order="front_first"):
         """
         Assemble the complete plist document structure.
 
+        Args:
+            z_order: How your add_layer()/add_shape() call order maps to depth.
+                "front_first" (default): you added the FRONT layer/shape first
+                    (OmniGraffle's native convention — layer index 0 and the
+                    first graphic in a layer render in FRONT).
+                "back_first": you added things BACK-to-FRONT (the intuitive
+                    painter order, e.g. when mirroring an SVG). The builder
+                    reverses layers + graphics so OmniGraffle renders them the
+                    way you drew them.
+
         Returns:
             dict: The full plist document dictionary
+
+        Z-ORDER (READ THIS): OmniGraffle paints FRONT-FIRST — layer index 0 and
+        the first graphic within a layer are the FRONTMOST. This is the reverse
+        of SVG / typical painter order. Backgrounds, zone tints and rack/frame
+        outlines must therefore be the LAST layer (highest index) or they hide
+        everything. Either add front content first (z_order="front_first") or
+        build naturally and pass z_order="back_first".
         """
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S +0000")
         orient_val = 2 if self._orientation == "landscape" else 0
 
-        # CRITICAL: Sort graphics by layer index. OmniGraffle requires graphics
-        # to be ordered by layer (monotonically non-decreasing layer indices).
-        sorted_graphics = sorted(self._graphics, key=lambda g: g.get("Layer", 0))
+        graphics = list(self._graphics)
+        layers = self._layers
+        if z_order == "back_first":
+            # User drew back-to-front; reverse so OmniGraffle (front-first) matches.
+            k = len(self._layers)
+            graphics = [dict(g) for g in graphics]
+            graphics.sort(key=lambda g: g.get("Layer", 0))   # original layer asc
+            graphics.reverse()                                # -> front-first
+            for g in graphics:
+                g["Layer"] = (k - 1) - g.get("Layer", 0)      # remap: 0 = front
+            layers = list(reversed(self._layers))
+
+        # OmniGraffle wants graphics grouped by layer (non-decreasing index);
+        # a stable sort preserves the front-first within-layer order set above.
+        sorted_graphics = sorted(graphics, key=lambda g: g.get("Layer", 0))
 
         doc = {
             # Document metadata
@@ -563,7 +628,7 @@ class GraffleBuilder:
             "SmartAlignmentGuidesActive": "YES",
             "GuidesVisible": "YES",
             "GuidesLocked": "NO",
-            "MagnetsVisible": "YES",
+            "MagnetsVisible": "NO",   # keep magnets functional but hide the pink dots
             "LinksVisible": "NO",
             "NotesVisible": "NO",
             "MovementHandleVisible": "NO",
@@ -625,7 +690,7 @@ class GraffleBuilder:
                     "SheetTitle": self._title,
                     "UniqueID": 1,
                     "ActiveLayerIndex": 0,
-                    "Layers": self._layers,
+                    "Layers": layers,
                     "GraphicsList": sorted_graphics,
                     "BackgroundGraphic": self._make_background(),
 
@@ -705,14 +770,15 @@ class GraffleBuilder:
                 b'\x00\xfb\xd2\x8a(\x03\xff\xd9'
             )
 
-    def save(self, filepath):
+    def save(self, filepath, z_order="front_first"):
         """
         Save the document as a .graffle file (zipped package).
 
         Args:
             filepath: Output file path (should end in .graffle)
+            z_order: "front_first" (default) or "back_first" — see build_plist().
         """
-        doc = self.build_plist()
+        doc = self.build_plist(z_order=z_order)
 
         # Serialize to binary plist
         plist_data = plistlib.dumps(doc, fmt=plistlib.FMT_BINARY)
