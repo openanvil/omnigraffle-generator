@@ -29,3 +29,6 @@ Thumbs.db
 
 # Pickle assets (generated from reference files)
 assets/*.pkl
+
+# Local working notes — kept on disk, never published
+RESUME.md
