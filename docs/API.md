@@ -1,5 +1,10 @@
 # API Reference
 
+> **Z-order runs front-first.** OmniGraffle paints layer index `0` — and the first graphic within
+> a layer — at the **front**, the reverse of SVG/painter order. Backgrounds and frames must be the
+> **last** layer, or they cover everything. Either add front content first, or build back-to-front
+> and pass `save(z_order="back_first")`. See [`save()`](#save).
+
 ## GraffleBuilder
 
 Main class for building OmniGraffle documents.
@@ -81,6 +86,21 @@ Add a line or connection between shapes.
 | `tail_arrow` | str | `None` | `"FilledArrow"` for tail arrow |
 | `dashed` | bool | `False` | Dashed line style |
 | `name` | str | `None` | Line identifier |
+| `orthogonal` | bool | `False` | Right-angle routing instead of a straight line |
+| `hop` | str | `None` | Line-hop where connectors cross: `"round"` or `"square"` |
+| `from_side` | str | `None` | Pin the tail to an edge: `"top"`/`"bottom"`/`"left"`/`"right"` |
+| `to_side` | str | `None` | Pin the head to an edge: `"top"`/`"bottom"`/`"left"`/`"right"` |
+
+Pass `from_id`/`to_id` to make a **connected** line — it snaps to the shape's magnets and follows
+the shape when it moves. Adding `orthogonal=True` gives the right-angle routing expected in network
+and flow diagrams; `hop="round"` makes crossing connectors hop rather than overlap.
+
+```python
+b.add_line(from_id=client, to_id=firewall,
+           from_side="bottom", to_side="top",
+           orthogonal=True, hop="round",
+           color="blue", width=2, head_arrow="FilledArrow")
+```
 
 ### add_line_multi_point()
 
@@ -101,10 +121,27 @@ Group existing shapes. Removes them from main list and nests them under a group 
 ### save()
 
 ```python
-save(filepath) → str
+save(filepath, z_order="front_first")
 ```
 
-Write the `.graffle` ZIP file to disk. Returns the filepath.
+Write the `.graffle` ZIP file to disk.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `filepath` | str | required | Output path (should end in `.graffle`) |
+| `z_order` | str | `"front_first"` | How your call order maps to depth (see below) |
+
+- `"front_first"` — you added the **front** layer/shape first. This is OmniGraffle's native
+  convention: layer `0` and the first graphic in a layer render frontmost.
+- `"back_first"` — you added things **back-to-front** (intuitive painter order, e.g. when mirroring
+  an SVG). The builder reverses layers and graphics so OmniGraffle renders them the way you drew them.
+
+```python
+b.add_layer("background")   # drawn first, meant to be behind
+b.add_layer("boxes")
+b.add_layer("title")        # drawn last, meant to be in front
+b.save("out.graffle", z_order="back_first")
+```
 
 ---
 
@@ -138,3 +175,63 @@ Predefined color palette dictionary. Keys are color name strings, values are RGB
 Available colors: `blue`, `red`, `green`, `yellow`, `orange`, `purple`, `cyan`, `pink`, `brown`, `white`, `lightgray`, `darkgray`, `black`, `lightblue`, `lightgreen`, `lightcyan`, `lightpink`, `lightyellow`, `darkblue`, `darkgreen`, `darkred`
 
 Use with any color parameter: `fill_color="blue"` or `fill_color=(0.3, 0.6, 0.9)`
+
+---
+
+## svg_to_graffle — SVG → multi-canvas `.graffle`
+
+For large layered diagrams (rack elevations, multi-plane network maps), author **one SVG per
+canvas** and convert. Every `rect`/`line`/`text` becomes a native editable OmniGraffle object; SVG
+layer groups become togglable OmniGraffle layers.
+
+```bash
+python3 src/svg_to_graffle.py rack.svg network.svg \
+    --titles "1. Rack Elevation,2. Network Connectivity" \
+    --output diagram.graffle --version 1.1
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `svgs` | required | One or more input SVGs — one canvas each |
+| `--output` | required | Output `.graffle` path. Refuses to overwrite an existing file |
+| `--titles` | from filenames | Comma-separated canvas titles |
+| `--version` | `"1.0"` | Document version string |
+| `--creator` | `"omnigraffle-generator"` | `Creator`/`Modifier` metadata |
+| `--doc-label` | `"v<version>"` | OmniGraffle's `DocumentVersionLabel` |
+| `--debug` | off | Per-layer box/label/text counts |
+
+### Authoring the SVG
+
+- One layer per plane: `<g inkscape:groupmode="layer" id="L0_bg" inkscape:label="Background"> … </g>`
+- Emit layers **back-first** (background first, title last). `fix_z_order()` flips them into
+  OmniGraffle's front-first order, so the SVG preview matches what OmniGraffle renders.
+- Mark any box that takes a connector with `id="cbox:NAME"`.
+- Text that falls inside an opaque box (≤130 pt tall) is merged into that box as a native
+  multi-line label, so labels never hide behind a fill. Other text stays a standalone graphic.
+
+### Connectors sidecar
+
+Put connectors in `<same-basename>.connections.json`:
+
+```json
+{ "lineLayer": "L2_links",
+  "connections": [
+    {"from": "client", "fromSide": "bottom", "to": "firewall", "toSide": "top",
+     "color": "#2563eb", "width": 2, "dashed": false, "arrow": true, "hop": true}
+  ] }
+```
+
+Boxes are matched by their `cbox:NAME` id. Draw matching preview elbows in the SVG with
+`data-preview="1"` — they're skipped during conversion, so the SVG/PNG preview shows the route
+while OmniGraffle draws the real connected orthogonal line.
+
+### Key functions
+
+| Function | Purpose |
+|----------|---------|
+| `parse_svg(path, debug=False)` | → `(canvas_w, canvas_h, layers, graphics, named_boxes)` |
+| `fix_z_order(layers, graphics)` | SVG back-first → OmniGraffle front-first |
+| `add_connections(graphics, layers, named, spec)` | Append sidecar connectors; returns count added |
+| `build_sheet(title, uid, cw, ch, layers, graphics)` | One canvas dict |
+| `build_document(sheets, version, creator=…, doc_label=…)` | Full plist document |
+| `parse_color(value)` | Hex (3/6-digit) or named → RGB `(0-1)`, or `None` for no fill |
