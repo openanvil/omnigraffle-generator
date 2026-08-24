@@ -1,11 +1,12 @@
 # OmniGraffle `.graffle` Format — Deep Analysis Report
 
-**Analyzed Files:**
-- `before-transfer-cray-ddn-net-architecture.graffle` (468 KB, 340 graphics)
-- `after-trasfer-cray-ddn-net-architecture-170425.graffle` (413 KB, 260 graphics)
+**Analyzed Files:** two real-world HPC network architecture diagrams produced in
+OmniGraffle 7 (468 KB / 340 graphics and 413 KB / 260 graphics). The source files
+are not redistributed here; all structural findings below are reproducible against
+any comparable `.graffle` document.
 
-**Created by:** Faisal Chaudhry | **Modified by:** Irfan Tamboli  
-**Content:** Cray XC50/DDN SFA 7990X Network Architecture Diagrams (HBKU RCCG)
+**Content:** data-centre network architecture — compute, storage, Ethernet and
+InfiniBand fabrics across 14 named layers.
 
 ---
 
@@ -70,23 +71,24 @@ Each document has a `Sheets` array. Your files have **1 sheet** with:
 
 ## 4. Layer Architecture
 
-Your diagrams use **14 named layers** — this is your network segmentation:
+The analyzed diagrams use **14 named layers** — one per logical plane of the
+network, so any single plane can be toggled on its own. A representative shape:
 
 | Index | Name | Purpose |
 |-------|------|---------|
 | 0 | hardware | Physical server/storage boxes |
-| 1 | DDN VMs | Virtual machines on DDN |
+| 1 | storage VMs | Virtual machines on the storage appliance |
 | 2 | IP addresses | IP address labels |
-| 3 | site-user-net-2 | User network segment 2 |
-| 4 | site-user-net-1 | User network segment 1 |
-| 5 | smw-pxe | SMW PXE boot network |
+| 3 | user-net-2 | User network segment 2 |
+| 4 | user-net-1 | User network segment 1 |
+| 5 | mgmt-pxe | Management-server PXE boot network |
 | 6 | wlm-net | Workload manager network |
-| 7 | smw-ipmi | SMW IPMI management |
-| 8 | rc-ddn-mgmt | RC-DDN management network |
-| 9 | site-admin-net | Site admin network |
-| 10 | bcm-ipmi | BCM IPMI network |
-| 11 | bcm-pxeboot | BCM PXE boot network |
-| 12 | ethernet switches | Switch boxes (Dell S3048, Brocade ICX) |
+| 7 | mgmt-ipmi | Management-server IPMI |
+| 8 | storage-mgmt | Storage management network |
+| 9 | admin-net | Site admin network |
+| 10 | provisioning-ipmi | Provisioning IPMI network |
+| 11 | provisioning-pxe | Provisioning PXE boot network |
+| 12 | ethernet switches | Switch boxes |
 | 13 | infiniband | InfiniBand fabric |
 
 Each layer has: `Name`, `Lock` (bool), `Print` (bool), `View` (bool).
@@ -149,9 +151,10 @@ RTF format follows macOS Cocoa RTF:
 
 **Magnets:** 16-point magnet array for connection snapping (custom positions)
 
-**Rotation:** 90.0 degrees (used for vertical labels like DRAC)
+**Rotation:** 90.0 degrees (used for vertical labels on narrow boxes)
 
-**Named shapes:** Used for important nodes: `VM1`, `VM2`, `ddn1-3`, `SFA 7990X`, IP addresses
+**Named shapes:** Used for important nodes: `VM1`, `VM2`, storage controllers,
+switch ports, IP addresses — anything worth finding in OmniGraffle's sidebar
 
 ### 5.2 LineGraphic (144 / 106 instances)
 
