@@ -7,7 +7,7 @@ Built as a [Claude Skill](https://docs.anthropic.com/) and also usable as a stan
 ## What It Does
 
 - Generates `.graffle` files that open natively in OmniGraffle 7+ (macOS & iOS)
-- Supports: rectangles, text labels, colored fills, named layers, line connections, arrows, groups, rotation
+- Supports: rectangles, circles, rounded rects, octagons, stars, text labels, colored fills, named layers, line connections, arrows, groups, rotation
 - **Orthogonal (right-angle) connectors** with line-hops and edge pinning — the routing real network diagrams need
 - **SVG → multi-canvas converter**: turn layered SVGs into one `.graffle` with togglable layers, every object still editable
 - Zero dependencies beyond Python 3.8+ standard library (PIL optional for preview images)
@@ -17,8 +17,12 @@ Built as a [Claude Skill](https://docs.anthropic.com/) and also usable as a stan
 
 ### As a Python Library
 
+```bash
+pip install -e .          # from a clone; no runtime dependencies
+```
+
 ```python
-from src.graffle_builder import GraffleBuilder
+from omnigraffle_generator import GraffleBuilder
 
 b = GraffleBuilder(title="My Network", creator="Your Name")
 
@@ -40,12 +44,12 @@ b.save("my_diagram.graffle")
 
 ### As a Claude Skill
 
-Copy `SKILL.md` and the `src/` directory to your Claude skill path. Claude will automatically use the skill when you ask it to generate OmniGraffle diagrams.
+Copy `SKILL.md` and the `omnigraffle_generator/` directory to your Claude skill path. Claude will automatically use the skill when you ask it to generate OmniGraffle diagrams.
 
 ### High-Level Network Diagram
 
 ```python
-from src.graffle_builder import create_network_diagram
+from omnigraffle_generator.graffle_builder import create_network_diagram
 
 builder = create_network_diagram(
     title="Data Center",
@@ -71,7 +75,7 @@ For large layered diagrams, author one SVG per canvas and convert. SVG layer gro
 togglable OmniGraffle layers; every `rect`/`line`/`text` stays a native editable object.
 
 ```bash
-python3 src/svg_to_graffle.py rack.svg network.svg \
+python3 omnigraffle_generator/svg_to_graffle.py rack.svg network.svg \
     --titles "1. Rack Elevation,2. Network Connectivity" \
     --output diagram.graffle
 ```
@@ -116,7 +120,8 @@ See the [`examples/`](examples/) directory:
 ```
 omnigraffle-generator/
 ├── SKILL.md                 # Claude Skill definition
-├── src/
+├── pyproject.toml           # Packaging (pip install -e .)
+├── omnigraffle_generator/
 │   ├── graffle_builder.py   # Core builder module
 │   ├── svg_to_graffle.py    # SVG -> multi-canvas .graffle converter (CLI)
 │   └── rtf_helper.py        # RTF text generation
@@ -153,8 +158,9 @@ python3 -m pytest tests/ -v
 - [x] Rotation
 - [x] Orthogonal connectors, line-hops, edge pinning
 - [x] SVG → multi-canvas converter with layer preservation
+- [x] Circle / RoundRect / Octagon / Star shapes
+- [x] Packaging (`pip install`) and CI
 - [ ] Embedded PNG/SVG icons (server, switch, router, rack)
-- [ ] Circle/oval shapes
 - [ ] Gradient fills
 - [ ] Auto-layout algorithms
 - [ ] `.gstencil` stencil file generation

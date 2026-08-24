@@ -47,7 +47,8 @@ Add a rectangle shape. Returns shape ID for use in connections.
 | `text_color` | tuple | `(255,255,255)` | RGB `(0-255)` for text |
 | `font_size` | float | `10` | Font size in points |
 | `font` | str | `"HelveticaNeue"` | Font family |
-| `layer` | int | `0` | Layer index |
+| `layer` | int/str | `0` | Layer index, or a layer name added via `add_layer()` |
+| `shape` | str | `None` | Geometry name (see [SHAPES](#shapes)). `None` omits the key → Rectangle |
 | `name` | str | `None` | Shape identifier (visible in OmniGraffle sidebar) |
 | `rotation` | float | `None` | Rotation in degrees |
 | `magnets` | bool | `True` | Add 16 connection snap points |
@@ -81,7 +82,7 @@ Add a line or connection between shapes.
 | `to_point` | tuple | `None` | `(x, y)` for unconnected end |
 | `color` | tuple/str | `None` | RGB `(0-1)` or color name |
 | `width` | float | `1.0` | Line width in points |
-| `layer` | int | `0` | Layer index |
+| `layer` | int/str | `0` | Layer index, or a layer name |
 | `head_arrow` | str | `None` | `"FilledArrow"` for arrowhead |
 | `tail_arrow` | str | `None` | `"FilledArrow"` for tail arrow |
 | `dashed` | bool | `False` | Dashed line style |
@@ -176,6 +177,45 @@ Available colors: `blue`, `red`, `green`, `yellow`, `orange`, `purple`, `cyan`, 
 
 Use with any color parameter: `fill_color="blue"` or `fill_color=(0.3, 0.6, 0.9)`
 
+An unrecognised name raises `ValueError` listing the valid names. It used to fall back silently to
+blue (or darkgray for strokes and lines), so a typo produced a wrong-coloured diagram with no
+indication anything was wrong.
+
+---
+
+## SHAPES
+
+```python
+SHAPES = ("Rectangle", "Circle", "RoundRect", "Octagon", "Star")
+```
+
+Passed to `add_shape(shape=…)` and written to the graphic's `Shape` key. Omitting `shape` omits the
+key entirely, which OmniGraffle renders as a Rectangle — so documents written before this option
+existed are unaffected.
+
+```python
+b.add_shape(0, 0, 60, 60, text="node", shape="Circle", fill_color="blue")
+```
+
+The value is passed through verbatim, so any geometry name OmniGraffle understands works. `SHAPES`
+is the set confirmed present in real OmniGraffle documents, not an exhaustive enumeration.
+
+---
+
+## Layers
+
+`add_layer(name)` returns an index, and any `layer=` parameter accepts either that index or the
+layer's name:
+
+```python
+b.add_layer("hardware")
+b.add_layer("network")
+b.add_shape(0, 0, 50, 50, layer="network")   # same as layer=1
+```
+
+An unknown name or an out-of-range index raises `ValueError`. Previously a name was written into
+the file verbatim, producing a string where OmniGraffle expects an integer.
+
 ---
 
 ## svg_to_graffle — SVG → multi-canvas `.graffle`
@@ -185,7 +225,7 @@ canvas** and convert. Every `rect`/`line`/`text` becomes a native editable OmniG
 layer groups become togglable OmniGraffle layers.
 
 ```bash
-python3 src/svg_to_graffle.py rack.svg network.svg \
+python3 omnigraffle_generator/svg_to_graffle.py rack.svg network.svg \
     --titles "1. Rack Elevation,2. Network Connectivity" \
     --output diagram.graffle --version 1.1
 ```

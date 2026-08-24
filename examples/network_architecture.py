@@ -6,7 +6,7 @@ Uses the high-level create_network_diagram() function for quick diagrams.
 import sys
 sys.path.insert(0, "..")
 
-from src.graffle_builder import create_network_diagram
+from omnigraffle_generator.graffle_builder import create_network_diagram
 
 builder = create_network_diagram(
     title="HPC Cluster Network",

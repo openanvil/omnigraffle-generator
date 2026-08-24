@@ -12,7 +12,7 @@ import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.graffle_builder import GraffleBuilder, create_network_diagram, COLORS
+from omnigraffle_generator.graffle_builder import GraffleBuilder, create_network_diagram, COLORS
 
 
 def test_basic_generation():
@@ -242,7 +242,7 @@ def test_orthogonal_and_hop():
 
 def test_connection_sides():
     """from_side/to_side pin the ends to edge magnets and edge midpoints."""
-    from src.graffle_builder import SIDE_INFO16
+    from omnigraffle_generator.graffle_builder import SIDE_INFO16
 
     b = GraffleBuilder()
     s1 = b.add_shape(0, 0, 100, 40, text="A")       # bottom mid = (50, 40)
@@ -318,6 +318,132 @@ def test_magnets_functional_but_hidden():
     print("  PASS: test_magnets_functional_but_hidden")
 
 
+def _bounds(doc):
+    """Parse the canvas background bounds into (x, y, w, h)."""
+    text = doc["Sheets"][0]["BackgroundGraphic"]["Bounds"]
+    return [float(n.strip())
+            for n in text.replace("{", "").replace("}", "").split(",")]
+
+
+def test_layer_names_resolve_to_indices():
+    """A layer name is resolved to an integer index, never written verbatim."""
+    b = GraffleBuilder()
+    b._layers = []
+    b.add_layer("hardware")
+    b.add_layer("network")
+
+    sid = b.add_shape(0, 0, 50, 50, text="A", layer="network")
+    b.add_line(from_id=sid, to_point=(90, 90), layer="hardware")
+
+    doc = _roundtrip(b)
+    for g in doc["Sheets"][0]["GraphicsList"]:
+        assert isinstance(g["Layer"], int), \
+            f"Layer must be an int, got {type(g['Layer']).__name__}"
+    assert {g["Layer"] for g in doc["Sheets"][0]["GraphicsList"]} == {0, 1}
+
+    # The same via the high-level helper, which documented names all along
+    builder = create_network_diagram(
+        title="T", layers=["servers", "db"],
+        nodes=[{"name": "A", "x": 0, "y": 0, "layer": "db"}], connections=[])
+    doc = _roundtrip(builder)
+    assert doc["Sheets"][0]["GraphicsList"][0]["Layer"] == 1
+
+    # Unknown names and out-of-range indices fail loudly rather than silently
+    for bad, needle in [("nope", "unknown layer name"), (7, "out of range")]:
+        try:
+            b.add_shape(0, 0, 10, 10, layer=bad)
+            assert False, f"expected ValueError for layer={bad!r}"
+        except ValueError as e:
+            assert needle in str(e), f"{needle!r} not in {str(e)!r}"
+
+    print("  PASS: test_layer_names_resolve_to_indices")
+
+
+def test_canvas_bounds_include_groups_and_lines():
+    """Grouped shapes and lines must not fall outside the canvas."""
+    plain = GraffleBuilder()
+    plain.add_shape(2000, 1500, 200, 100, text="far")
+    expected = _bounds(_roundtrip(plain))
+    assert expected[2] > 1200 and expected[3] > 800, "sanity: canvas grew"
+
+    # Grouping the same shape must not shrink the canvas back to the default
+    grouped = GraffleBuilder()
+    sid = grouped.add_shape(2000, 1500, 200, 100, text="far")
+    grouped.add_group([sid])
+    assert _bounds(_roundtrip(grouped)) == expected
+
+    # A line-only diagram must be measured from its Points
+    lines = GraffleBuilder()
+    lines.add_line(from_point=(3000, 2000), to_point=(3500, 2500))
+    w, h = _bounds(_roundtrip(lines))[2:]
+    assert w >= 3600 and h >= 2600, f"line ignored in canvas bounds: {w}x{h}"
+
+    print("  PASS: test_canvas_bounds_include_groups_and_lines")
+
+
+def test_group_children_follow_z_order():
+    """Reversing z-order must recurse into a group's nested children."""
+    b = GraffleBuilder()
+    b._layers = []
+    b.add_layer("back")
+    b.add_layer("front")
+    s1 = b.add_shape(0, 0, 50, 50, text="c1", layer=1)
+    s2 = b.add_shape(60, 0, 50, 50, text="c2", layer=1)
+    b.add_group([s1, s2], layer=1)
+
+    doc = _roundtrip(b, z_order="back_first")
+    groups = [g for g in doc["Sheets"][0]["GraphicsList"] if g["Class"] == "Group"]
+    assert len(groups) == 1
+    group = groups[0]
+    assert group["Layer"] == 0, "group should be remapped to the front"
+    for child in group["Graphics"]:
+        assert child["Layer"] == group["Layer"], \
+            f"child kept stale layer {child['Layer']} vs group {group['Layer']}"
+
+    print("  PASS: test_group_children_follow_z_order")
+
+
+def test_unknown_color_raises():
+    """A mistyped colour name fails loudly instead of silently changing colour."""
+    b = GraffleBuilder()
+    for kwargs in ({"fill_color": "chartreuse"},
+                   {"stroke": True, "stroke_color": "chartreuse"}):
+        try:
+            b.add_shape(0, 0, 10, 10, **kwargs)
+            assert False, f"expected ValueError for {kwargs}"
+        except ValueError as e:
+            assert "unknown colour name" in str(e)
+
+    try:
+        b.add_line(from_point=(0, 0), to_point=(1, 1), color="chartreuse")
+        assert False, "expected ValueError for a bad line colour"
+    except ValueError as e:
+        assert "unknown colour name" in str(e)
+
+    # Valid names and raw RGB tuples still work
+    b.add_shape(0, 0, 10, 10, fill_color="blue")
+    b.add_shape(0, 0, 10, 10, fill_color=(0.5, 0.8, 0.2))
+
+    print("  PASS: test_unknown_color_raises")
+
+
+def test_shape_geometry():
+    """shape= emits the Shape key; omitting it leaves OmniGraffle's Rectangle."""
+    from omnigraffle_generator.graffle_builder import SHAPES
+
+    b = GraffleBuilder()
+    for i, name in enumerate(SHAPES):
+        b.add_shape(i * 60, 0, 50, 50, text=name, shape=name)
+    b.add_shape(0, 100, 50, 50, text="default")
+
+    graphics = _roundtrip(b)["Sheets"][0]["GraphicsList"]
+    assert [g.get("Shape") for g in graphics[:len(SHAPES)]] == list(SHAPES)
+    assert "Shape" not in graphics[-1], \
+        "omitting shape must omit the key, so old documents render unchanged"
+
+    print("  PASS: test_shape_geometry")
+
+
 if __name__ == "__main__":
     print("Running OmniGraffle Generator tests...\n")
     test_basic_generation()
@@ -331,4 +457,9 @@ if __name__ == "__main__":
     test_connection_sides()
     test_z_order_back_first()
     test_magnets_functional_but_hidden()
+    test_layer_names_resolve_to_indices()
+    test_canvas_bounds_include_groups_and_lines()
+    test_group_children_follow_z_order()
+    test_unknown_color_raises()
+    test_shape_geometry()
     print("\nAll tests passed!")

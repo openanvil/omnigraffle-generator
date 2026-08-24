@@ -57,14 +57,14 @@ the hard way against real OmniGraffle files — follow them.
 Before generating any file, copy the builder scripts to your working directory:
 
 ```bash
-cp -r /path/to/this/skill/src/ /home/claude/omnigraffle-src/
+cp -r /path/to/this/skill/omnigraffle_generator/ /home/claude/omnigraffle-scripts/omnigraffle_generator/
 ```
 
-Then import:
+Then import (add the directory *containing* the package to the path):
 ```python
 import sys
 sys.path.insert(0, '/home/claude/omnigraffle-scripts')
-from src.graffle_builder import GraffleBuilder, create_network_diagram, COLORS
+from omnigraffle_generator.graffle_builder import GraffleBuilder, create_network_diagram, COLORS
 ```
 
 ## Step 2: Understand the User's Diagram
@@ -82,7 +82,7 @@ Ask or infer:
 For full control over every element:
 
 ```python
-from src.graffle_builder import GraffleBuilder
+from omnigraffle_generator.graffle_builder import GraffleBuilder
 
 b = GraffleBuilder(title="My Diagram", creator="User Name")
 
@@ -120,7 +120,7 @@ b.save("/mnt/user-data/outputs/diagram.graffle")
 For quick network/architecture diagrams from structured data:
 
 ```python
-from src.graffle_builder import create_network_diagram
+from omnigraffle_generator.graffle_builder import create_network_diagram
 
 builder = create_network_diagram(
     title="Data Center Network",
@@ -143,7 +143,7 @@ builder.save("/mnt/user-data/outputs/network.graffle")
 ### Option C: SVG → multi-canvas `.graffle` (best for layered network/rack diagrams)
 
 For large, layered diagrams (rack elevations, multi-plane network maps) author one **SVG per
-canvas** and convert with `src/svg_to_graffle.py`. Every `rect`/`line`/`text` becomes a native,
+canvas** and convert with `omnigraffle_generator/svg_to_graffle.py`. Every `rect`/`line`/`text` becomes a native,
 editable OmniGraffle object; SVG layer groups become togglable OmniGraffle layers; boxes get
 magnets; and connectors become connected + orthogonal lines with line-hops.
 
@@ -165,7 +165,7 @@ magnets; and connectors become connected + orthogonal lines with line-hops.
 
 **Convert (one canvas per SVG, titles optional):**
 ```bash
-python3 src/svg_to_graffle.py rack.svg network.svg \
+python3 omnigraffle_generator/svg_to_graffle.py rack.svg network.svg \
     --titles "1. Rack Elevation,2. Network Connectivity" \
     --output diagram.graffle
 ```
@@ -218,7 +218,7 @@ Convenience for borderless/fillless text. Same params as add_shape minus fill/st
 | from_point/to_point | None | (x,y) for unconnected endpoints |
 | color | None | RGB (0-1) or color name |
 | width | 1.0 | Line width |
-| layer | 0 | Layer index |
+| layer | 0 | Layer index, or a layer name added with `add_layer()` |
 | head_arrow | None | "FilledArrow" for arrowhead |
 | dashed | False | Dashed line style |
 | orthogonal | False | **Right-angle routing** (recommended for network/flow diagrams) |
@@ -261,7 +261,8 @@ Or pass any RGB tuple like `(0.5, 0.8, 0.2)` in the 0-1 range.
 
 ## Limitations
 
-- All shapes are rectangles (no circles, ovals, or custom paths yet)
+- Geometry is limited to `Rectangle`, `Circle`, `RoundRect`, `Octagon`, `Star` via
+  `add_shape(shape=...)` — no custom paths. Omitting `shape` gives a rectangle
 - No image fills or embedded images
 - No stencil references
 - Orthogonal connectors auto-route in OmniGraffle; exact elbow positions may shift on open (expected)
