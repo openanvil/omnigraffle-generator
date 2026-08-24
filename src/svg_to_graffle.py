@@ -35,14 +35,48 @@ Usage:
 import argparse
 import datetime
 import io
+import json
 import os
 import plistlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
 SVG_NS = "http://www.w3.org/2000/svg"
 INK_NS = "http://www.inkscape.org/namespaces/inkscape"
+
+# Matches the opening <svg> tag (with or without a namespace prefix), used to
+# find where the XML prolog ends.
+_SVG_ROOT_RE = re.compile(rb"<\s*(?:[A-Za-z_][\w.-]*:)?svg\b")
+
+
+def safe_parse(path):
+    """Parse an SVG, refusing documents that declare XML entities.
+
+    Custom entities can only be declared in a document's DTD, and they are the
+    vehicle for entity-expansion ("billion laughs") attacks: a file of a few
+    hundred bytes can expand to gigabytes and exhaust memory. Python's expat
+    binding already refuses to resolve *external* entities — so no file
+    disclosure or SSRF is possible — but it does expand internal ones.
+
+    A diagram SVG has no legitimate reason to declare entities, so reject any
+    that does. A plain `<!DOCTYPE svg PUBLIC ...>` with no entity declarations
+    is still accepted, since older Illustrator/Inkscape exports include one and
+    the external DTD it points at is never fetched.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+
+    match = _SVG_ROOT_RE.search(data)
+    prolog = data[:match.start()] if match else data
+    if b"<!ENTITY" in prolog:
+        raise ValueError(
+            "refusing to parse %s: it declares XML entities, which are a "
+            "denial-of-service vector and are never needed in a diagram SVG"
+            % path)
+
+    return ET.parse(path)
 
 NAMED_COLORS = {
     "white": (1.0, 1.0, 1.0), "black": (0.0, 0.0, 0.0),
@@ -362,7 +396,7 @@ def line_to_graphic(el, gid, layer_idx):
 
 # ---- SVG file -> (canvas size, layers[], graphics[]) --------------------
 def parse_svg(path, debug=False):
-    root = ET.parse(path).getroot()
+    root = safe_parse(path).getroot()
     vb = root.get("viewBox")
     if vb:
         p = [float(v) for v in vb.replace(",", " ").split()]
@@ -639,10 +673,27 @@ def add_connections(graphics, layers, named, spec):
     """Append native connected+orthogonal connectors from a JSON sidecar:
     {"lineLayer": "<layer id>", "connections": [{from,fromSide,to,toSide,color,
     width,dashed,arrow,hop}, ...]}. Boxes are matched by SVG id='cbox:NAME'."""
+    if "lineLayer" not in spec:
+        raise ValueError("connections sidecar is missing the 'lineLayer' key")
+    if spec["lineLayer"] not in layers:
+        raise ValueError(
+            "connections sidecar names layer %r, which is not in this SVG. "
+            "Available layers: %s" % (spec["lineLayer"], ", ".join(layers)))
+
     layer_idx = layers.index(spec["lineLayer"])
     gid = max((g["ID"] for g in graphics), default=0) + 1
     added = 0
-    for c in spec["connections"]:
+    for i, c in enumerate(spec.get("connections", [])):
+        missing = [k for k in ("from", "fromSide", "to", "toSide") if k not in c]
+        if missing:
+            raise ValueError("connection %d is missing required key(s): %s"
+                             % (i, ", ".join(missing)))
+        for key in ("fromSide", "toSide"):
+            if c[key] not in SIDE_INFO:
+                raise ValueError(
+                    "connection %d has %s=%r; expected one of: %s"
+                    % (i, key, c[key], ", ".join(sorted(SIDE_INFO))))
+
         a, b = named.get(c["from"]), named.get(c["to"])
         if not a or not b:
             print("  WARN connector skipped, unknown box:", c.get("from"), "->", c.get("to"))
@@ -695,8 +746,12 @@ def main():
         sidecar = os.path.splitext(path)[0] + ".connections.json"
         nconn = 0
         if os.path.isfile(sidecar):
-            import json
-            nconn = add_connections(graphics, layers, named, json.load(open(sidecar)))
+            try:
+                with open(sidecar, encoding="utf-8") as f:
+                    spec = json.load(f)
+            except ValueError as e:      # JSONDecodeError
+                sys.exit("ERROR: %s is not valid JSON: %s" % (sidecar, e))
+            nconn = add_connections(graphics, layers, named, spec)
         layers, graphics = fix_z_order(layers, graphics)
         print("Parsed %s -> '%s': %d layers, %d graphics (+%d connectors)"
               % (os.path.basename(path), title.strip(), len(layers), len(graphics), nconn))
