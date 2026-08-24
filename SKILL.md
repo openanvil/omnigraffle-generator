@@ -8,7 +8,9 @@ description: >
   macOS/iOS diagramming. This skill generates zipped binary plist packages that open natively in
   OmniGraffle 7+ without any conversion or import steps. Supports: rectangles with colored fills,
   text labels (RTF), named layers, line connections between shapes, arrows, groups, rotation,
-  dashed lines, multi-point paths, and magnets for connection snapping.
+  dashed lines, multi-point paths, magnets for connection snapping, ORTHOGONAL (right-angle)
+  connectors, line hops where connectors cross, correct front-to-back layer z-order, and an
+  SVG -> multi-canvas .graffle converter for layered network/rack diagrams.
 ---
 
 # OmniGraffle File Generator
@@ -20,6 +22,35 @@ Generate native `.graffle` files that open directly in OmniGraffle 7+ on macOS a
 OmniGraffle files are ZIP archives containing a binary Apple plist (`data.plist`) and a preview
 JPEG. This skill uses Python's `plistlib` to assemble the document structure and `zipfile` to
 package it. The output matches OmniGraffle 7's native format (GraphDocumentVersion 16, zipped).
+
+## ⚠️ Native-quality conventions (READ FIRST)
+
+Five rules separate a clean, editable, professional diagram from a broken one. They were learned
+the hard way against real OmniGraffle files — follow them.
+
+1. **Z-ORDER IS FRONT-FIRST (most common bug).** OmniGraffle paints layer index 0 — and the first
+   graphic within a layer — at the **FRONT**. This is the REVERSE of SVG / normal painter order.
+   So **backgrounds, zone tints, and rack/frame outlines must be the LAST layer (highest index)**,
+   never the first — otherwise they sit on top and *hide everything*, and box labels disappear
+   "behind" their boxes. Two ways to get it right:
+   - With `GraffleBuilder`: add layers FRONT→BACK (title/labels first, background last); or build
+     naturally and call `save(z_order="back_first")`.
+   - With the SVG converter: author SVG layers back-first; `fix_z_order()` reverses them so
+     OmniGraffle renders exactly like the SVG preview.
+2. **Give frames/zones a transparent or translucent fill** (`fill_color=None`, or low opacity) and
+   put them at the back. A solid-filled full-canvas rectangle will occlude even when "behind" if
+   the z-order is wrong — fix the z-order *and* don't use opaque backgrounds.
+3. **Every box gets magnets** (the builder does this by default) so connectors snap to edges and
+   stay attached when shapes move. Keep `MagnetsVisible: "NO"` (already set) so the pink magnet
+   dots don't render.
+4. **Use connected + ORTHOGONAL connectors, not loose straight lines.** Pass `from_id`/`to_id`
+   (connection) plus `orthogonal=True` so lines route at right angles and follow shapes when moved.
+   Add `hop="round"` (or `"square"`) so crossing connectors hop instead of overlapping. Optionally
+   pin an edge with `from_side`/`to_side` ("top"/"bottom"/"left"/"right").
+5. **One concept per canvas; layers for toggles.** Use separate canvases (e.g. "Rack Elevation" vs
+   "Network") rather than cramming everything onto one. Within a canvas, group by named layer so the
+   reader can toggle planes. Opaque rects ≤130 pt tall auto-absorb the text placed inside them as a
+   native multi-line label (so labels never hide behind a fill).
 
 ## Step 1: Copy Scripts
 
@@ -109,6 +140,40 @@ builder = create_network_diagram(
 builder.save("/mnt/user-data/outputs/network.graffle")
 ```
 
+### Option C: SVG → multi-canvas `.graffle` (best for layered network/rack diagrams)
+
+For large, layered diagrams (rack elevations, multi-plane network maps) author one **SVG per
+canvas** and convert with `src/svg_to_graffle.py`. Every `rect`/`line`/`text` becomes a native,
+editable OmniGraffle object; SVG layer groups become togglable OmniGraffle layers; boxes get
+magnets; and connectors become connected + orthogonal lines with line-hops.
+
+**Author the SVG this way:**
+- One layer per plane: `<g inkscape:groupmode="layer" id="L0_title" inkscape:label="Title"> … </g>`.
+  Number/emit layers **back-first** (background/frame first, title last) — `fix_z_order()` flips
+  them to OmniGraffle's front-first order so the file renders like your SVG preview.
+- Mark any box that takes a connector with `id="cbox:NAME"`.
+- Put connectors in a sidecar `<same-basename>.connections.json`:
+  ```json
+  { "lineLayer": "L2_links",
+    "connections": [
+      {"from":"client_nic","fromSide":"top","to":"firewall","toSide":"bottom",
+       "color":"#2563eb","width":2,"dashed":false,"arrow":true,"hop":true}
+    ] }
+  ```
+  Draw matching preview elbows in the SVG with `data-preview="1"` (skipped in the .graffle, so the
+  PNG/SVG preview shows the route while OmniGraffle draws the real connected orthogonal line).
+
+**Convert (one canvas per SVG, titles optional):**
+```bash
+python3 src/svg_to_graffle.py rack.svg network.svg \
+    --titles "1. Rack Elevation,2. Network Connectivity" \
+    --output diagram.graffle
+```
+Preview an SVG without OmniGraffle via LibreOffice: `soffice --headless --convert-to png rack.svg`.
+Because the converter reverses z-order, **the LibreOffice/SVG preview equals what OmniGraffle
+renders** — use it to verify before delivering (handy when OmniGraffle's own scripting/export is
+unavailable, e.g. the non-Pro Mac App Store build).
+
 ## API Reference
 
 ### GraffleBuilder(title, creator, orientation, paper_size)
@@ -156,6 +221,9 @@ Convenience for borderless/fillless text. Same params as add_shape minus fill/st
 | layer | 0 | Layer index |
 | head_arrow | None | "FilledArrow" for arrowhead |
 | dashed | False | Dashed line style |
+| orthogonal | False | **Right-angle routing** (recommended for network/flow diagrams) |
+| hop | None | Line-hop where connectors cross: "round" or "square" |
+| from_side/to_side | None | Pin the end to an edge: "top"/"bottom"/"left"/"right" |
 
 ### add_line_multi_point(points, ...) → line_id
 
@@ -165,9 +233,10 @@ For multi-segment paths. `points` is a list of (x,y) tuples.
 
 Groups existing shapes. Removes them from main list and nests under group.
 
-### save(filepath)
+### save(filepath, z_order="front_first")
 
-Writes the .graffle ZIP file.
+Writes the .graffle ZIP file. Pass `z_order="back_first"` if you added layers/shapes back-to-front
+(intuitive painter order) and want OmniGraffle to render them that way (see conventions, rule 1).
 
 ## Available Named Colors
 
@@ -185,13 +254,17 @@ Or pass any RGB tuple like `(0.5, 0.8, 0.2)` in the 0-1 range.
 - Typical node sizes: 100-150w × 30-50h for labels, 40-60w × 14-20h for small tags
 - Vertical spacing: 80-120 points between rows
 - Horizontal spacing: 40-80 points between columns
-- Use layers to separate logical diagram elements (hardware, networks, labels)
+- Use layers to separate logical diagram elements (hardware, networks, labels) — **front layer
+  first, backgrounds last** (see conventions, rule 1)
 - Name important shapes so they can be found in OmniGraffle's sidebar
+- Prefer `orthogonal=True` connected lines over straight/loose lines; add `hop="round"` on crossings
 
 ## Limitations
 
 - All shapes are rectangles (no circles, ovals, or custom paths yet)
 - No image fills or embedded images
 - No stencil references
-- Auto-layout must be done in OmniGraffle after opening
+- Orthogonal connectors auto-route in OmniGraffle; exact elbow positions may shift on open (expected)
+- `hopType` is honored by OmniGraffle 7 but is best-effort across versions — toggle in the
+  Connections inspector if a build doesn't show hops
 - Preview JPEG is a blank placeholder (OmniGraffle regenerates it on first save)
