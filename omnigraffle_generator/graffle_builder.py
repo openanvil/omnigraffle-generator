@@ -19,7 +19,7 @@ import zipfile
 import os
 import io
 import datetime
-from src.rtf_helper import make_rtf
+from .rtf_helper import make_rtf
 
 
 # Standard 16-point magnet array (extracted from reference OmniGraffle files)
@@ -45,6 +45,30 @@ STANDARD_MAGNETS_16 = [
 # Approx edge-centre magnet index (1-based, into STANDARD_MAGNETS_16) per side,
 # used as the connection "Info" so a line pins to a specific edge of a shape.
 SIDE_INFO16 = {"top": 2, "right": 6, "bottom": 10, "left": 14}
+
+# Values verified present in real OmniGraffle documents. The Shape key is passed
+# through verbatim, so any name OmniGraffle understands works -- this list is the
+# confirmed set, not an exhaustive one. Omitting Shape entirely yields a
+# Rectangle, which is why documents written before this option still open fine.
+SHAPES = ("Rectangle", "Circle", "RoundRect", "Octagon", "Star")
+
+
+def resolve_color(value):
+    """Resolve a colour name or RGB tuple to an RGB tuple, or None for no colour.
+
+    Raises on an unknown name rather than silently substituting a default: a
+    typo used to produce a wrong-coloured diagram with no indication anything
+    had gone wrong.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value not in COLORS:
+            raise ValueError(
+                "unknown colour name %r -- pass an RGB tuple in the 0-1 range, "
+                "or one of: %s" % (value, ", ".join(sorted(COLORS))))
+        return COLORS[value]
+    return value
 
 # Predefined color palette for common diagram use cases
 COLORS = {
@@ -104,6 +128,30 @@ class GraffleBuilder:
         self._next_id += 1
         return gid
 
+    def _resolve_layer(self, layer):
+        """Resolve a layer name or index to a valid integer index.
+
+        Accepting a name is what the high-level helper always claimed to
+        support; passing the name straight through wrote a string into the
+        plist where OmniGraffle expects an integer.
+        """
+        if isinstance(layer, str):
+            for i, existing in enumerate(self._layers):
+                if existing.get("Name") == layer:
+                    return i
+            raise ValueError(
+                "unknown layer name %r -- add_layer() it first, or use an "
+                "index. Existing layers: %s"
+                % (layer, ", ".join(repr(l.get("Name")) for l in self._layers)))
+
+        index = int(layer)
+        if not 0 <= index < len(self._layers):
+            raise ValueError(
+                "layer index %d is out of range -- this document has %d "
+                "layer(s), so valid indices are 0..%d"
+                % (index, len(self._layers), len(self._layers) - 1))
+        return index
+
     # ─── LAYERS ──────────────────────────────────────────────
 
     def add_layer(self, name, locked=False, visible=True, printable=True):
@@ -141,7 +189,7 @@ class GraffleBuilder:
                   rotation=None, magnets=True, stroke=False,
                   stroke_color=None, stroke_width=1.0,
                   text_alignment="center", bold=False,
-                  fit_text=False):
+                  fit_text=False, shape=None):
         """
         Add a rectangle shape to the diagram.
 
@@ -163,24 +211,28 @@ class GraffleBuilder:
             text_alignment: "center", "left", or "right"
             bold: Bold text
             fit_text: Auto-fit text to shape
+            shape: Geometry name, e.g. "Circle", "RoundRect", "Octagon",
+                "Star" (see SHAPES). None omits the key, which OmniGraffle
+                renders as a Rectangle.
 
         Returns:
             int: Shape ID (use for connections)
         """
         gid = self._get_id()
+        layer = self._resolve_layer(layer)
 
-        # Resolve named colors
-        if isinstance(fill_color, str):
-            fill_color = COLORS.get(fill_color, COLORS["blue"])
-        if isinstance(stroke_color, str):
-            stroke_color = COLORS.get(stroke_color, COLORS["darkgray"])
+        # Resolve named colors (raises on an unknown name)
+        fill_color = resolve_color(fill_color)
+        stroke_color = resolve_color(stroke_color)
 
-        shape = {
+        graphic = {
             "Class": "ShapedGraphic",
             "ID": gid,
             "Layer": layer,
             "Bounds": "{{%s, %s}, {%s, %s}}" % (x, y, w, h),
         }
+        if shape:
+            graphic["Shape"] = shape
 
         # Style
         style = {}
@@ -204,18 +256,18 @@ class GraffleBuilder:
         else:
             style["stroke"] = {"Draws": "NO"}
 
-        shape["Style"] = style
+        graphic["Style"] = style
 
         # Text
         if text:
             rtf_data = make_rtf(text, font=font, font_size=font_size,
                                 color_rgb=text_color, alignment=text_alignment,
                                 bold=bold)
-            shape["Text"] = {
+            graphic["Text"] = {
                 "TextAlongPathGlyphAnchor": text_alignment,
                 "Text": rtf_data,
             }
-            shape["FontInfo"] = {
+            graphic["FontInfo"] = {
                 "Color": {"r": str(text_color[0]/255.0),
                           "g": str(text_color[1]/255.0),
                           "b": str(text_color[2]/255.0)},
@@ -224,20 +276,20 @@ class GraffleBuilder:
 
         # Magnets
         if magnets:
-            shape["Magnets"] = STANDARD_MAGNETS_16.copy()
+            graphic["Magnets"] = STANDARD_MAGNETS_16.copy()
 
         # Optional properties
         if name:
-            shape["Name"] = name
+            graphic["Name"] = name
         if rotation:
-            shape["Rotation"] = float(rotation)
+            graphic["Rotation"] = float(rotation)
         if fit_text:
-            shape["FitText"] = "YES"
-            shape["Flow"] = "Resize"
-            shape["Wrap"] = "NO"
+            graphic["FitText"] = "YES"
+            graphic["Flow"] = "Resize"
+            graphic["Wrap"] = "NO"
 
-        self._graphics.append(shape)
-        self._shape_lookup[gid] = shape
+        self._graphics.append(graphic)
+        self._shape_lookup[gid] = graphic
         return gid
 
     def add_text_label(self, x, y, text, font_size=10, text_color=(0, 0, 0),
@@ -308,9 +360,8 @@ class GraffleBuilder:
             int: Line ID
         """
         gid = self._get_id()
-
-        if isinstance(color, str):
-            color = COLORS.get(color, COLORS["darkgray"])
+        layer = self._resolve_layer(layer)
+        color = resolve_color(color)
 
         # Determine points (use a specific edge if a side was given)
         if from_id and from_id in self._shape_lookup:
@@ -408,9 +459,8 @@ class GraffleBuilder:
             int: Line ID
         """
         gid = self._get_id()
-
-        if isinstance(color, str):
-            color = COLORS.get(color, COLORS["darkgray"])
+        layer = self._resolve_layer(layer)
+        color = resolve_color(color)
 
         point_strings = ["{%s, %s}" % (p[0], p[1]) for p in points]
 
@@ -462,6 +512,7 @@ class GraffleBuilder:
             int: Group ID
         """
         gid = self._get_id()
+        layer = self._resolve_layer(layer)
 
         # Collect the graphics and remove from main list
         children = []
@@ -514,20 +565,42 @@ class GraffleBuilder:
             "left": (x, y + h / 2), "right": (x + w, y + h / 2),
         }.get(side, (x + w / 2, y + h / 2))
 
+    @staticmethod
+    def _parse_point(text):
+        """Parse a '{x, y}' point string."""
+        return [float(n.strip())
+                for n in text.replace("{", "").replace("}", "").split(",")]
+
+    @classmethod
+    def _iter_extents(cls, graphics):
+        """Yield (x0, y0, x1, y1) for every graphic, recursing into groups.
+
+        Groups carry no Bounds of their own and lines carry Points rather than
+        Bounds, so a Bounds-only scan silently ignored both -- grouping shapes
+        or drawing lines used to collapse the canvas back to its default size.
+        """
+        for g in graphics:
+            if "Bounds" in g:
+                x, y, w, h = cls._parse_point(g["Bounds"])
+                yield (x, y, x + w, y + h)
+            if g.get("Class") == "Group":
+                for extent in cls._iter_extents(g.get("Graphics", [])):
+                    yield extent
+            for point in g.get("Points", []):
+                px, py = cls._parse_point(point)
+                yield (px, py, px, py)
+
     def _make_background(self):
         """Create the canvas background graphic."""
         # Calculate bounds from all graphics
         min_x, min_y = 0, 0
         max_x, max_y = 1200, 800
 
-        for g in self._graphics:
-            if "Bounds" in g:
-                nums = g["Bounds"].replace("{", "").replace("}", "").split(",")
-                x, y, w, h = [float(n.strip()) for n in nums]
-                min_x = min(min_x, x - 100)
-                min_y = min(min_y, y - 100)
-                max_x = max(max_x, x + w + 100)
-                max_y = max(max_y, y + h + 100)
+        for x0, y0, x1, y1 in self._iter_extents(self._graphics):
+            min_x = min(min_x, x0 - 100)
+            min_y = min(min_y, y0 - 100)
+            max_x = max(max_x, x1 + 100)
+            max_y = max(max_y, y1 + 100)
 
         bg_w = max_x - min_x
         bg_h = max_y - min_y
@@ -593,6 +666,11 @@ class GraffleBuilder:
             graphics.reverse()                                # -> front-first
             for g in graphics:
                 g["Layer"] = (k - 1) - g.get("Layer", 0)      # remap: 0 = front
+                if g.get("Class") == "Group":
+                    # Children are nested, so the top-level remap misses them
+                    # and they keep a now-meaningless original index.
+                    g["Graphics"] = [dict(c, Layer=g["Layer"])
+                                     for c in g.get("Graphics", [])]
             layers = list(reversed(self._layers))
 
         # OmniGraffle wants graphics grouped by layer (non-decreasing index);
@@ -800,6 +878,10 @@ def create_network_diagram(title, nodes, connections, layers=None):
     """
     High-level function to create a network-style diagram.
 
+    Layer values may be either a name from `layers` or an integer index; names
+    are resolved to indices (a name used to be written into the file verbatim,
+    where OmniGraffle expects an integer).
+
     Args:
         title: Diagram title
         nodes: List of dicts with keys:
@@ -807,6 +889,7 @@ def create_network_diagram(title, nodes, connections, layers=None):
             - x, y: Position
             - w, h: Size (optional, defaults to 100x30)
             - color: Fill color name or RGB tuple
+            - shape: Optional geometry name, e.g. "Circle" (see SHAPES)
             - layer: Layer name or index
             - font_size: Text size (optional)
         connections: List of dicts with keys:
@@ -845,6 +928,7 @@ def create_network_diagram(title, nodes, connections, layers=None):
             font_size=node.get("font_size", 10),
             layer=node.get("layer", 0),
             name=node["name"],
+            shape=node.get("shape"),
         )
         name_to_id[node["name"]] = sid
 

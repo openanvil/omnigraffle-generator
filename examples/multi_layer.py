@@ -7,7 +7,7 @@ grouped shapes, and rotated labels.
 import sys
 sys.path.insert(0, "..")
 
-from src.graffle_builder import GraffleBuilder
+from omnigraffle_generator.graffle_builder import GraffleBuilder
 
 b = GraffleBuilder(title="Multi-Layer Demo", creator="OpenAnvil")
 

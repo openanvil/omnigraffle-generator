@@ -1,5 +1,5 @@
 """
-Tests for the SVG -> OmniGraffle converter (src/svg_to_graffle.py).
+Tests for the SVG -> OmniGraffle converter (omnigraffle_generator/svg_to_graffle.py).
 
 Run: python -m pytest tests/ -v
   or: python tests/test_svg_to_graffle.py
@@ -14,12 +14,12 @@ import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.svg_to_graffle import (
+from omnigraffle_generator.svg_to_graffle import (
     SIDE_INFO, add_connections, build_document, build_sheet, fix_z_order,
     make_rtf, parse_color, parse_svg,
 )
 
-SCRIPT = os.path.join(os.path.dirname(__file__), "..", "src", "svg_to_graffle.py")
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "omnigraffle_generator", "svg_to_graffle.py")
 
 # A minimal layered SVG: background plane, two connectable boxes with labels,
 # a links layer, and a title. Layers are authored BACK-FIRST (SVG paint order).

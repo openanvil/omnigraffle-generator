@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omnigraffle-generator"
+version = "0.2.0"
+description = "Generate native OmniGraffle .graffle files programmatically — no macOS or OmniGraffle required"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [
+    { name = "Irfan Tamboli", email = "12798883+arushai@users.noreply.github.com" },
+]
+keywords = ["omnigraffle", "graffle", "diagram", "svg", "plist", "network-diagram"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+# No runtime dependencies: the standard library's plistlib and zipfile do the work.
+dependencies = []
+
+[project.optional-dependencies]
+# Pillow only improves the placeholder preview image; OmniGraffle regenerates it anyway.
+preview = ["Pillow"]
+dev = ["pytest"]
+
+[project.urls]
+Homepage = "https://github.com/openanvil/omnigraffle-generator"
+Repository = "https://github.com/openanvil/omnigraffle-generator"
+Issues = "https://github.com/openanvil/omnigraffle-generator/issues"
+
+[project.scripts]
+svg-to-graffle = "omnigraffle_generator.svg_to_graffle:main"
+
+[tool.setuptools]
+packages = ["omnigraffle_generator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

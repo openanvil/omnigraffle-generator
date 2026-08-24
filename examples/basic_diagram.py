@@ -6,7 +6,7 @@ Creates a simple 4-node diagram with connections and labels.
 import sys
 sys.path.insert(0, "..")
 
-from src.graffle_builder import GraffleBuilder
+from omnigraffle_generator.graffle_builder import GraffleBuilder
 
 b = GraffleBuilder(title="Basic Example", creator="OpenAnvil")
 
