@@ -79,13 +79,34 @@ back connected + orthogonal (`Tail`/`Head` IDs set, `LineType: 2`, `hopType: 1`,
 **Nothing is pending.** Both PRs are merged; `main` is clean and verified. Pick up the roadmap
 items below, or resolve the open history question.
 
-## Open / not done
+**6. History rewrite (2026-08-24, force-pushed)**
+`git filter-repo` replaced the pre-scrub blobs with their clean versions and rewrote every author
+address to `12798883+arushai@users.noreply.github.com` (same GitHub account, so attribution is
+preserved). Every blob in the rewritten history was scanned and is clean. The now-redundant scrub
+commit became empty and was pruned, so history is 9 commits instead of 10; all SHAs changed.
+Backups of the pre-rewrite repo (bundle + mirror) were taken and verified first.
 
-- **Git history still contains the client identifiers** — commit `b36a1b1`, public since
-  2026-04-05. Every commit is also authored from a personal Gmail address. Removing either means
-  rewriting published history and force-pushing, which breaks existing clones. Deliberately left
-  alone; this is a maintainer call. Setting a GitHub `@users.noreply.github.com` address would at
-  least stop the email appearing in *future* commits.
+## ⚠️ REMEDIATION IS INCOMPLETE — action required outside git
+
+The force-push did **not** actually remove the exposure. Verified after pushing: the old content is
+still served by GitHub at the old SHA, e.g.
+`GET repos/openanvil/omnigraffle-generator/contents/docs/FORMAT.md?ref=b36a1b1` still returns the
+pre-scrub file.
+
+Two things keep the old objects alive, and neither can be fixed with git:
+
+1. **Pull-request refs.** `refs/pull/1|2|3/head` pin the old commits. PRs cannot be deleted on
+   GitHub — closing them does not drop the ref.
+2. **A fork exists** (1 fork). Forks share object storage in the fork network and retain objects
+   independently.
+
+**To finish this, contact GitHub Support** and ask them to garbage-collect unreachable objects and
+purge cached views for `openanvil/omnigraffle-generator`. That is the only supported way to remove
+data reachable through PR refs and the fork network. Note the repo has been public since
+2026-04-05 (7 stars, 1 fork), so assume the content may already have been copied — treat the
+identifiers as disclosed and handle it as a disclosure question, not just a cleanup one.
+
+## Open / not done
 - `src/__init__.py` does not export anything from `svg_to_graffle` — CLI-only by design so far.
 - `pytest` is not installed locally; tests run via their `__main__` blocks.
 - No CI — `.github/` is empty. Wiring the two test files into a workflow would catch regressions
