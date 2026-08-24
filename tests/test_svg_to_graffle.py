@@ -181,24 +181,38 @@ def test_add_connections_sidecar():
     print("  PASS: test_add_connections_sidecar")
 
 
-def test_document_metadata_is_generic():
-    """Creator and DocumentVersionLabel default to generic, non-client values."""
+def test_document_metadata_is_caller_supplied():
+    """Identifying metadata is configuration — never baked into the source.
+
+    Regression guard: this project is public, so no organisation, project or
+    person may be hard-coded into generated output. Rather than blacklisting
+    real names (which would republish them here), assert the positive property:
+    every human-readable metadata field is either the neutral default or
+    exactly what the caller passed, and the defaults do not survive an override.
+    """
     sheet = build_sheet("Canvas 1", 1, 400, 300, ["only"], [])
 
-    doc = build_document([sheet], "1.1")
-    assert doc["DocumentVersionLabel"] == "v1.1"
-    blob = json.dumps(doc, default=str).lower()
-    for leaked in ("raad3", "hbku", "rccg", "cray", "faisal"):
-        assert leaked not in blob, f"client identifier {leaked!r} leaked into output"
+    defaults = build_document([sheet], "1.1")
+    assert defaults["Creator"] == "omnigraffle-generator"
+    assert defaults["Modifier"] == "omnigraffle-generator"
+    assert defaults["DocumentVersionLabel"] == "v1.1"
 
-    # Callers supply their own labelling; nothing is hard-coded
-    doc = build_document([sheet], "1.1", creator="Acme Corp",
-                         doc_label="Acme HLD v1.1")
-    assert doc["Creator"] == "Acme Corp"
-    assert doc["Modifier"] == "Acme Corp"
-    assert doc["DocumentVersionLabel"] == "Acme HLD v1.1"
+    custom = build_document([sheet], "2.0", creator="Example Org",
+                            doc_label="Example HLD v2.0")
+    assert custom["Creator"] == "Example Org"
+    assert custom["Modifier"] == "Example Org"
+    assert custom["DocumentVersionLabel"] == "Example HLD v2.0"
 
-    print("  PASS: test_document_metadata_is_generic")
+    # No default leaks through once overridden, anywhere in the document
+    blob = json.dumps(custom, default=str)
+    assert "omnigraffle-generator" not in blob
+    assert "v1.1" not in blob
+
+    # Free-text fields are confined to the known, caller-controlled set: any
+    # new hard-coded string would have to show up here first.
+    assert {s["SheetTitle"] for s in custom["Sheets"]} == {"Canvas 1"}
+
+    print("  PASS: test_document_metadata_is_caller_supplied")
 
 
 def test_unicode_rtf_is_escaped():
@@ -212,6 +226,70 @@ def test_unicode_rtf_is_escaped():
     assert "\\{" in rtf and "\\}" in rtf and "\\\\" in rtf
 
     print("  PASS: test_unicode_rtf_is_escaped")
+
+
+def test_rejects_xml_entity_declarations():
+    """Entity-expansion ('billion laughs') input is refused, valid SVG is not."""
+    # Four nesting levels already expand ~300 bytes into 100k chars; each extra
+    # level multiplies by ten, so an unguarded parse is a memory-exhaustion DoS.
+    bomb = ['<?xml version="1.0"?>\n<!DOCTYPE svg [\n<!ENTITY a "AAAAAAAAAA">']
+    for i in range(1, 5):
+        prev = "a" if i == 1 else "e%d" % (i - 1)
+        bomb.append('<!ENTITY e%d "%s">' % (i, ("&%s;" % prev) * 10))
+    bomb.append(']>\n<svg xmlns="http://www.w3.org/2000/svg" '
+                'viewBox="0 0 10 10"><text>&e4;</text></svg>')
+    bomb = "\n".join(bomb)
+
+    # A legacy export carrying a plain DOCTYPE but no entities must still work.
+    legacy = ('<?xml version="1.0"?>\n'
+              '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"'
+              ' "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
+              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+              '<rect x="1" y="1" width="2" height="2" fill="#ffffff"/></svg>')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bomb_path = os.path.join(tmp, "bomb.svg")
+        with open(bomb_path, "w", encoding="utf-8") as f:
+            f.write(bomb)
+        try:
+            parse_svg(bomb_path)
+            assert False, "entity-declaring SVG must be rejected"
+        except ValueError as e:
+            assert "entities" in str(e)
+
+        legacy_path = os.path.join(tmp, "legacy.svg")
+        with open(legacy_path, "w", encoding="utf-8") as f:
+            f.write(legacy)
+        cw, ch, layers, graphics, named = parse_svg(legacy_path)
+        assert (cw, ch) == (10.0, 10.0), "a plain DOCTYPE must still parse"
+
+    print("  PASS: test_rejects_xml_entity_declarations")
+
+
+def test_malformed_sidecar_errors_clearly():
+    """A bad sidecar raises an explanatory error, not a raw KeyError."""
+    with tempfile.TemporaryDirectory() as tmp:
+        svg_path = _write_fixture(tmp, with_sidecar=False)
+        cw, ch, layers, graphics, named = parse_svg(svg_path)
+
+    def expect(spec, needle):
+        try:
+            add_connections(list(graphics), layers, named, spec)
+            assert False, "expected ValueError for %r" % (spec,)
+        except ValueError as e:
+            assert needle in str(e), f"{needle!r} not in {str(e)!r}"
+
+    expect({"connections": []}, "missing the 'lineLayer' key")
+    expect({"lineLayer": "nope", "connections": []}, "not in this SVG")
+    expect({"lineLayer": "L2_links",
+            "connections": [{"from": "client", "to": "firewall"}]},
+           "missing required key")
+    expect({"lineLayer": "L2_links",
+            "connections": [{"from": "client", "fromSide": "sideways",
+                             "to": "firewall", "toSide": "top"}]},
+           "expected one of")
+
+    print("  PASS: test_malformed_sidecar_errors_clearly")
 
 
 def test_cli_end_to_end():
@@ -273,7 +351,9 @@ if __name__ == "__main__":
     test_fix_z_order()
     test_label_merge_and_standalone_text()
     test_add_connections_sidecar()
-    test_document_metadata_is_generic()
+    test_document_metadata_is_caller_supplied()
     test_unicode_rtf_is_escaped()
+    test_rejects_xml_entity_declarations()
+    test_malformed_sidecar_errors_clearly()
     test_cli_end_to_end()
     print("\nAll tests passed!")
